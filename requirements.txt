@@ -1,0 +1,11 @@
+streamlit>=1.40
+pandas>=2.2
+numpy>=2.0
+yfinance>=0.2.40
+plotly>=5.24
+openai>=1.50
+python-dotenv>=1.0
+httpx>=0.27
+requests>=2.31
+markdown>=3.6
+pytest>=8.0

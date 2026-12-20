@@ -1,0 +1,154 @@
+// ============================================================================
+// Wickless Liquidity (Red no-top-wick / Green no-bottom-wick) + 3-candle FVG
+// Reference indicator for Dhan TradingCharts (tradingcharts.co)
+// ----------------------------------------------------------------------------
+// Dhan TradingCharts accepts TradingView-style Pine Script (v5) indicators via
+// "Indicators -> ChartScript / Pine Editor -> New -> paste -> Save -> Add to chart".
+// If your TradingCharts build uses a slightly different script dialect, the
+// logic below is the exact reference used by the Python engine
+// (engine/scanner.py): same tolerance formula, same sweep/breakout rules, same
+// 3-candle FVG rules. Only plot calls may need renaming for your dialect.
+//
+// Paste into TradingCharts on a 15-minute chart AND on a 1-minute chart to
+// mirror both timeframes. Then compare the alignment manually:
+//   ALIGNED_BEARISH : 15m upper (red) liquidity swept/broken + 1m shows a red
+//                     wickless top, a sweep above the level, or rejection.
+//   ALIGNED_BULLISH : 15m lower (green) liquidity swept/broken + 1m shows a
+//                     green wickless bottom, a sweep below the level, or bounce.
+//   WATCHING        : 15m level crossed without 1m confirmation yet.
+//   CONFLICTING     : 15m and 1m point in opposite directions.
+//
+// Educational / technical research only. Not financial advice.
+// ============================================================================
+
+//@version=5
+indicator("Wickless Liquidity & FVG (15m/1m)", shorttitle="Wickless Liq + FVG", overlay=true, max_lines_count=500, max_boxes_count=500, max_labels_count=500)
+
+// ---------------------------------------------------------------- Inputs ----
+// Wick tolerance in percent. Default 0.01 matches the Python default tol=0.0001.
+// Set to 0.0 for exact ticks only.
+tolPct      = input.float(0.01, "Wick tolerance (%)", minval=0.0, maxval=0.5, step=0.005)
+showActive  = input.bool(true,  "Show active (untouched) levels")
+showSwept   = input.bool(true,  "Show swept / broken levels")
+showFVG     = input.bool(true,  "Show 3-candle FVG zones")
+showLabels  = input.bool(true,  "Show price labels")
+
+tol      = tolPct / 100.0
+lineLen  = input.int(40, "Level line length (bars)", minval=5, maxval=300)
+
+// ------------------------------------------------------------------ Colors --
+colUpper = color.new(color.red, 0)
+colLower = color.new(color.green, 0)
+colBearFVG = color.new(color.red, 80)
+colBullFVG = color.new(color.green, 80)
+
+// --------------------------------------------------------- A. Wickless ------
+// Red candle without top wick: close < open AND (high - open) / high <= tol
+redNoTopWick = close < open and high > 0 and ((high - open) / high) <= tol
+// Green candle without bottom wick: close > open AND (open - low) / low <= tol
+greenNoBottomWick = close > open and low > 0 and ((open - low) / low) <= tol
+
+// Track the last two liquidity levels of each type as simple state.
+var float lastUpperPrice = na
+var int   lastUpperBar   = na
+var float lastLowerPrice = na
+var int   lastLowerBar   = na
+
+// Status: 0 = active, 1 = swept, 2 = broken
+var int upperStatus = 0
+var int lowerStatus = 0
+var line upperLine = na
+var line lowerLine = na
+var label upperLabel = na
+var label lowerLabel = na
+
+// --------------------------------------------------- B. Cross / sweep -------
+// Upper liquidity at L:
+//   sweep    -> high > L and close <= L   (status 1)
+//   breakout -> close > L                 (status 2)
+// Lower liquidity at L:
+//   sweep    -> low < L and close >= L    (status 1)
+//   breakdown-> close < L                 (status 2)
+if not na(lastUpperPrice) and bar_index > lastUpperBar
+    if close > lastUpperPrice
+        upperStatus := 2
+    else if high > lastUpperPrice and close <= lastUpperPrice
+        if upperStatus == 0
+            upperStatus := 1
+
+if not na(lastLowerPrice) and bar_index > lastLowerBar
+    if close < lastLowerPrice
+        lowerStatus := 2
+    else if low < lastLowerPrice and close >= lastLowerPrice
+        if lowerStatus == 0
+            lowerStatus := 1
+
+// Draw / refresh existing lines when a sweep or break happens.
+if not na(upperLine)
+    line.set_color(upperLine, upperStatus == 0 ? colUpper : color.new(color.red, 55))
+    line.set_style(upperLine, upperStatus == 0 ? line.style_solid : upperStatus == 1 ? line.style_dotted : line.style_dashed)
+    line.set_x2(upperLine, bar_index + lineLen)
+
+if not na(lowerLine)
+    line.set_color(lowerLine, lowerStatus == 0 ? colLower : color.new(color.green, 55))
+    line.set_style(lowerLine, lowerStatus == 0 ? line.style_solid : lowerStatus == 1 ? line.style_dotted : line.style_dashed)
+    line.set_x2(lowerLine, bar_index + lineLen)
+
+// Create new upper liquidity line (red no-top-wick candle).
+if redNoTopWick
+    lastUpperPrice := high
+    lastUpperBar   := bar_index
+    upperStatus    := 0
+    upperLine      := line.new(bar_index, high, bar_index + lineLen, high, color=colUpper, style=line.style_solid, width=2)
+    if showLabels
+        upperLabel := label.new(bar_index + lineLen, high, "UPPER " + str.tostring(high, format.mintick), style=label.style_label_left, color=color.new(color.red, 100), textcolor=colUpper, size=size.small)
+
+// Create new lower liquidity line (green no-bottom-wick candle).
+if greenNoBottomWick
+    lastLowerPrice := low
+    lastLowerBar   := bar_index
+    lowerStatus    := 0
+    lowerLine      := line.new(bar_index, low, bar_index + lineLen, low, color=colLower, style=line.style_solid, width=2)
+    if showLabels
+        lowerLabel := label.new(bar_index + lineLen, low, "LOWER " + str.tostring(low, format.mintick), style=label.style_label_left, color=color.new(color.green, 100), textcolor=colLower, size=size.small)
+
+// Hide levels when requested.
+if not showActive and upperStatus == 0 and not na(upperLine)
+    line.set_color(upperLine, color.new(color.red, 100))
+if not showSwept and upperStatus != 0 and not na(upperLine)
+    line.set_color(upperLine, color.new(color.red, 100))
+if not showActive and lowerStatus == 0 and not na(lowerLine)
+    line.set_color(lowerLine, color.new(color.green, 100))
+if not showSwept and lowerStatus != 0 and not na(lowerLine)
+    line.set_color(lowerLine, color.new(color.green, 100))
+
+// ------------------------------------------- D. 3-candle FVG detection ------
+// c1 = [2] (two bars ago), c2 = [1], c3 = [0] (current bar)
+// Bearish FVG: c1.low  > c3.high -> zone [c3.high, c1.low]
+// Bullish FVG: c1.high < c3.low  -> zone [c1.high, c3.low]
+c1Low  = low[2]
+c1High = high[2]
+c3Low  = low
+c3High = high
+
+bearFVG = c1Low > c3High
+bullFVG = c1High < c3Low
+
+if showFVG and bearFVG
+    box.new(bar_index - 2, c1Low, bar_index + lineLen, c3High, border_color=color.new(color.red, 40), bgcolor=colBearFVG)
+    if showLabels
+        label.new(bar_index, c1Low, "Bearish FVG " + str.tostring(c3High, format.mintick) + " - " + str.tostring(c1Low, format.mintick), style=label.style_label_down, color=color.new(color.red, 100), textcolor=color.new(color.red, 20), size=size.tiny)
+
+if showFVG and bullFVG
+    box.new(bar_index - 2, c3Low, bar_index + lineLen, c1High, border_color=color.new(color.green, 40), bgcolor=colBullFVG)
+    if showLabels
+        label.new(bar_index, c3Low, "Bullish FVG " + str.tostring(c1High, format.mintick) + " - " + str.tostring(c3Low, format.mintick), style=label.style_label_up, color=color.new(color.green, 100), textcolor=color.new(color.green, 20), size=size.tiny)
+
+// ------------------------------------------------ Alerts for research -------
+alertcondition(redNoTopWick, "Red wickless top (upper liquidity formed)", "Red candle with no top wick formed an upper liquidity line.")
+alertcondition(greenNoBottomWick, "Green wickless bottom (lower liquidity formed)", "Green candle with no bottom wick formed a lower liquidity line.")
+alertcondition(not na(lastUpperPrice) and bar_index > lastUpperBar and upperStatus == 1, "Upper liquidity swept", "Price wicked above the upper liquidity line and closed back below it.")
+alertcondition(not na(lastUpperPrice) and bar_index > lastUpperBar and upperStatus == 2, "Upper liquidity breakout", "Price closed above the upper liquidity line.")
+alertcondition(not na(lastLowerPrice) and bar_index > lastLowerBar and lowerStatus == 1, "Lower liquidity swept", "Price wicked below the lower liquidity line and closed back above it.")
+alertcondition(not na(lastLowerPrice) and bar_index > lastLowerBar and lowerStatus == 2, "Lower liquidity breakdown", "Price closed below the lower liquidity line.")
+alertcondition(bearFVG or bullFVG, "3-candle FVG formed", "A 3-candle Fair Value Gap formed.")
